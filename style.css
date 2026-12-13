@@ -151,6 +151,18 @@ label.f{display:block;font-size:14px;font-weight:600;margin:10px 0 4px}
 .results button:last-child{border-bottom:0}
 .results small{color:var(--mut);white-space:nowrap}
 
+/* prep & shop */
+.stepper{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.stepper button{width:44px;height:44px;border-radius:10px;border:1px solid var(--line);background:var(--card2);font-size:20px}
+.shop{display:grid;grid-template-columns:26px minmax(0,1fr) auto;gap:10px;align-items:center;width:100%;text-align:left;border:0;border-top:1px solid var(--line);background:transparent;padding:10px 0;min-height:52px}
+.kicker + .shop{border-top:0}
+.shop .box{width:24px;height:24px;border-radius:7px;border:2px solid var(--line);display:flex;align-items:center;justify-content:center;font-size:14px;color:#fff}
+.shop.got .box{background:var(--ok);border-color:var(--ok)}
+.shop.got .box::after{content:"\2713"}
+.shop.got > span:nth-child(2),.shop.got strong{text-decoration:line-through;color:var(--mut)}
+.shop small{color:var(--mut)}
+.shop strong{font-size:14px;white-space:nowrap}
+
 /* progress */
 .chart{width:100%;height:200px;display:block}
 .chart text{font:12px Inter,sans-serif;fill:var(--mut)}

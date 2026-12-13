@@ -16,7 +16,8 @@ A personal gym, food and body tracker for one user (Alex: 30, male, about 183 cm
 - Merge: every record has `u` (updated-at timestamp); the newer record wins per key. Deletions become tombstones in `del['col/id']`, purged after 120 days. On a 409/422 conflict the app retries up to 3 times.
 - `data.json` is written as compact JSON. Files over 1 MB come back from the Contents API without content, so `sync` then fetches the raw file (`application/vnd.github.raw+json`, works up to 100 MB) and keeps the `sha` from the first GET.
 - `sw.js` is cache-first with a background refresh, so the app opens instantly on weak signal. Releases still reach phones because a new `VERSION` installs a fresh cache.
-- Keys: `sessions[date-startBase36]`, `food[YYYY-MM-DD]` = `{items:[{id,m,n,k,p,c,f,q}], water}`, `weight[YYYY-MM-DD]` = `{kg, waist?}`, `runs[id]`, `foods[id]` (saved custom foods), `settings` (kcal, p, c, f, water, days, rest).
+- Keys: `sessions[date-startBase36]`, `food[YYYY-MM-DD]` = `{items:[{id,m,n,k,p,c,f,q}], water}`, `weight[YYYY-MM-DD]` = `{kg, waist?}`, `runs[id]`, `foods[id]` (saved custom foods), `recipes[id]` (custom prep recipes `{n, p, c, x:[[ingId, g]]}`), `ingr[id]` (custom ingredients, per 100 g), `prep[mondayDate]` (`{days, l, d, got}`: lunch and dinner recipe ids, shopping ticks), `settings` (kcal, p, c, f, water, days, rest, prepK, prepP).
+- Meal prep (Food tab → Prep / Shop): `ING` and `RECIPES` are built-ins. `fit()` solves the grams of a recipe's protein and carb source so each box hits `boxTarget()` = (daily target − breakfast/snack budget) ÷ 2. Extras stay fixed.
 - Keep existing keys and shapes backward compatible: real data already exists.
 
 ## Code map (`app.js`, one block scope)

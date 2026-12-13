@@ -75,9 +75,9 @@ const BUILTIN_FOODS = [
 const MEALS = [['b','Breakfast'],['l','Lunch'],['d','Dinner'],['s','Snacks']];
 
 /* ================= data store ================= */
-const DEF_SETTINGS = { kcal:2300, p:170, c:250, f:70, water:8, days:3, rest:90, u:0 };
-const COLS = ['sessions','food','weight','runs','foods'];
-const blank = () => ({ v:1, sessions:{}, food:{}, weight:{}, runs:{}, foods:{}, settings:{ ...DEF_SETTINGS }, del:{} });
+const DEF_SETTINGS = { kcal:2300, p:170, c:250, f:70, water:8, days:3, rest:90, prepK:700, prepP:50, u:0 };
+const COLS = ['sessions','food','weight','runs','foods','recipes','ingr','prep'];
+const blank = () => ({ v:1, sessions:{}, food:{}, weight:{}, runs:{}, foods:{}, recipes:{}, ingr:{}, prep:{}, settings:{ ...DEF_SETTINGS }, del:{} });
 function normalize(x) { const b = blank(); if (!x || typeof x !== 'object') return b; for (const c of COLS) b[c] = (x[c] && typeof x[c] === 'object') ? x[c] : {}; b.settings = { ...DEF_SETTINGS, ...(x.settings || {}) }; b.del = x.del || {}; return b; }
 let D = blank();
 const LS = { get(k, d) { try { const v = localStorage.getItem('liftlog_' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem('liftlog_' + k, JSON.stringify(v)); } catch (e) {} }, del(k) { try { localStorage.removeItem('liftlog_' + k); } catch (e) {} } };
@@ -518,11 +518,14 @@ $('#v-home').addEventListener('click', e => { const b = e.target.closest('[data-
 $('#v-home').addEventListener('submit', e => { e.preventDefault(); const v = num($('#homeKg').value); if (v == null) return; const old = D.weight[today()] || {}; put('weight', today(), { ...old, date: today(), kg: v }); renderAll(); toast('Weight saved'); });
 
 /* ================= food ================= */
-const F = { day: null };
+const F = { day: null, tab: 'log', pw: null };
+const foodSeg = () => `<div class="seg" role="group" aria-label="Food section" style="margin-bottom:12px">${[['log', 'Log'], ['prep', 'Prep'], ['shop', 'Shop']].map(([k, n]) => `<button type="button" data-ftab="${k}" aria-pressed="${F.tab === k}">${n}</button>`).join('')}</div>`;
 R.food = function () {
+  if (F.tab === 'prep') { $('#v-food').innerHTML = foodSeg() + renderPrep(); return; }
+  if (F.tab === 'shop') { $('#v-food').innerHTML = foodSeg() + renderShop(); return; }
   const d = F.day || today(), s = D.settings, it = dayItems(d), tot = dayTotals(d), water = D.food[d]?.water || 0;
   const y = dayItems(addDays(d, -1));
-  $('#v-food').innerHTML = `<div class="daynav"><button type="button" data-nav="-1" aria-label="Previous day">‹</button><h2>${d === today() ? 'Today' : esc(nice(d))}</h2><button type="button" data-nav="1" aria-label="Next day" ${d >= today() ? 'disabled' : ''}>›</button></div>
+  $('#v-food').innerHTML = foodSeg() + `<div class="daynav"><button type="button" data-nav="-1" aria-label="Previous day">‹</button><h2>${d === today() ? 'Today' : esc(nice(d))}</h2><button type="button" data-nav="1" aria-label="Next day" ${d >= today() ? 'disabled' : ''}>›</button></div>
   <div class="card">${meter('Calories', tot.k, s.kcal, 'kcal')}${meter('Protein', tot.p, s.p, 'g', 'ink')}
     <div class="grid2">${meter('Carbs', tot.c, s.c, 'g', 'c')}${meter('Fat', tot.f, s.f, 'g', 'fat')}</div>
     <p class="kicker" style="margin-top:10px">Water (glasses of 250 ml)</p>
@@ -542,9 +545,10 @@ function setDay(d, patch) { const cur = D.food[d] || { date: d, items: [], water
 function addFoodSheet(meal) {
   const d = F.day || today();
   const mine = Object.values(D.foods).sort((a, b) => (b.used || 0) - (a.used || 0)).map(f => ({ n: f.n, k: f.k, p: f.p, c: f.c, f: f.f, mine: f.id }));
-  const all = [...mine, ...BUILTIN_FOODS.map(([n, k, p, c, f]) => ({ n, k, p, c, f }))];
+  const boxes = planBatches(mondayOf(d)).map(b => ({ ...boxItem(b.r, b.ft), box: 1 }));
+  const all = [...boxes, ...mine, ...BUILTIN_FOODS.map(([n, k, p, c, f]) => ({ n, k, p, c, f }))];
   const list = q => all.filter(x => !q || x.n.toLowerCase().includes(q.toLowerCase())).slice(0, 60);
-  const rows = q => list(q).map((x, i) => `<button type="button" data-fi="${all.indexOf(x)}"><span>${x.mine ? '★ ' : ''}${esc(x.n)}</span><small>${esc(x.k)} kcal · ${esc(x.p)} g P</small></button>`).join('') || '<p class="empty">No match. Add it as a custom food below.</p>';
+  const rows = q => list(q).map((x, i) => `<button type="button" data-fi="${all.indexOf(x)}"><span>${x.box ? '🍱 ' : x.mine ? '★ ' : ''}${esc(x.n)}</span><small>${esc(x.k)} kcal · ${esc(x.p)} g P</small></button>`).join('') || '<p class="empty">No match. Add it as a custom food below.</p>';
   const mealName = MEALS.find(x => x[0] === meal)[1];
   openSheet('Add to ' + mealName.toLowerCase(), `<input type="search" id="fq" placeholder="Search foods" aria-label="Search foods">
     <div class="results" id="fres">${rows('')}</div>
@@ -578,6 +582,234 @@ $('#v-food').addEventListener('click', e => {
   if (b.dataset.q) { const items = [...dayItems(d)], i = +b.dataset.i, x = { ...items[i] }; const q = r1((x.q || 1) + (+b.dataset.q) * 0.5); if (q <= 0) items.splice(i, 1); else { x.q = q; items[i] = x; } setDay(d, { items }); return; }
   if (b.dataset.act === 'copy') { const y = dayItems(addDays(d, -1)); setDay(d, { items: y.map(x => ({ ...x, id: uid() })) }); toast('Copied ' + y.length + ' items'); }
 });
+
+/* ================= meal prep ================= */
+// Values per 100 g as bought (raw meat and fish, dry rice and pasta). role: p = protein source, c = carb source, x = fixed extra.
+// sec = shop section, pack = typical pack size, st = cupboard staple you probably already have.
+const ING = {
+  chk:  { n:'Chicken breast (raw)', role:'p', sec:'Meat & fish', k:110, p:23, c:0, f:1.5, pack:500 },
+  thg:  { n:'Chicken thigh fillet (raw)', role:'p', sec:'Meat & fish', k:150, p:19, c:0, f:8, pack:500 },
+  bf5:  { n:'Lean beef mince 5% (raw)', role:'p', sec:'Meat & fish', k:125, p:21, c:0, f:5, pack:500 },
+  tky:  { n:'Turkey breast (raw)', role:'p', sec:'Meat & fish', k:105, p:24, c:0, f:1, pack:500 },
+  sal:  { n:'Salmon fillet (raw)', role:'p', sec:'Meat & fish', k:205, p:20, c:0, f:13, pack:250 },
+  cod:  { n:'White fish fillet (raw)', role:'p', sec:'Meat & fish', k:80, p:18, c:0, f:0.7, pack:400 },
+  tof:  { n:'Firm tofu', role:'p', sec:'Chilled', k:125, p:13, c:2, f:7, pack:375 },
+  rice: { n:'Rice (dry)', role:'c', sec:'Cupboard', k:355, p:7, c:78, f:0.7, pack:1000 },
+  pas:  { n:'Wholewheat pasta (dry)', role:'c', sec:'Cupboard', k:350, p:13, c:64, f:2.5, pack:500 },
+  cous: { n:'Couscous (dry)', role:'c', sec:'Cupboard', k:360, p:13, c:72, f:1.4, pack:500 },
+  qui:  { n:'Quinoa (dry)', role:'c', sec:'Cupboard', k:368, p:14, c:64, f:6, pack:400 },
+  pot:  { n:'Potatoes', role:'c', sec:'Fruit & veg', k:77, p:2, c:17, f:0.1, pack:2000 },
+  swp:  { n:'Sweet potato', role:'c', sec:'Fruit & veg', k:86, p:1.6, c:20, f:0.1, pack:1000 },
+  bro:  { n:'Broccoli', role:'x', sec:'Fruit & veg', k:34, p:2.8, c:7, f:0.4, pack:500 },
+  grb:  { n:'Green beans', role:'x', sec:'Fruit & veg', k:31, p:1.8, c:7, f:0.2, pack:400 },
+  pep:  { n:'Peppers', role:'x', sec:'Fruit & veg', k:26, p:1, c:6, f:0.3, pack:500 },
+  spi:  { n:'Spinach', role:'x', sec:'Fruit & veg', k:23, p:2.9, c:3.6, f:0.4, pack:200 },
+  stv:  { n:'Stir-fry vegetables', role:'x', sec:'Fruit & veg', k:35, p:2, c:6, f:0.3, pack:600 },
+  oni:  { n:'Onion', role:'x', sec:'Fruit & veg', k:40, p:1.1, c:9, f:0.1, pack:1000 },
+  cou:  { n:'Courgette', role:'x', sec:'Fruit & veg', k:17, p:1.2, c:3.1, f:0.3, pack:500 },
+  tom:  { n:'Chopped tomatoes (tin)', role:'x', sec:'Cupboard', k:21, p:1.2, c:3.5, f:0.2, pack:400 },
+  kid:  { n:'Kidney beans (tin, drained)', role:'x', sec:'Cupboard', k:110, p:8, c:15, f:0.5, pack:240 },
+  fet:  { n:'Feta', role:'x', sec:'Chilled', k:265, p:14, c:4, f:21, pack:200 },
+  oil:  { n:'Olive oil', role:'x', sec:'Cupboard', k:884, p:0, c:0, f:100, pack:500, unit:'ml', st:1 },
+  soy:  { n:'Soy sauce', role:'x', sec:'Cupboard', k:53, p:8, c:5, f:0.6, pack:150, unit:'ml', st:1 }
+};
+// p and c are scaled to hit your targets; x = [ingredient, fixed grams per box]
+const RECIPES = {
+  r1: { n:'Chicken, rice & broccoli', p:'chk', c:'rice', x:[['bro',150],['oil',5],['soy',10]] },
+  r2: { n:'Beef chilli with rice', p:'bf5', c:'rice', x:[['tom',150],['kid',60],['oni',50],['pep',80]] },
+  r3: { n:'Turkey tomato pasta', p:'tky', c:'pas', x:[['tom',150],['cou',100],['oni',40],['fet',20]] },
+  r4: { n:'Salmon, potatoes & green beans', p:'sal', c:'pot', x:[['grb',150]] },
+  r5: { n:'Tofu stir-fry with rice', p:'tof', c:'rice', x:[['stv',200],['soy',15],['oil',5]] },
+  r6: { n:'Chicken thigh, sweet potato & peppers', p:'thg', c:'swp', x:[['pep',100],['spi',60],['oil',5]] }
+};
+const SECTIONS = ['Meat & fish', 'Chilled', 'Fruit & veg', 'Cupboard', 'Other', 'Check you have'];
+const ROLES = [['p', 'Protein source (meat, fish, tofu)'], ['c', 'Carb source (rice, pasta, potatoes)'], ['x', 'Veg, sauce or extra']];
+const ingOf = id => D.ingr[id] || ING[id];
+const recipeOf = id => D.recipes[id] || RECIPES[id];
+const allIng = () => ({ ...ING, ...D.ingr });
+const allRecipes = () => ({ ...RECIPES, ...D.recipes });
+const zero = () => ({ k: 0, p: 0, c: 0, f: 0 });
+function addM(a, id, g) { const i = ingOf(id); if (!i) return a; const m = (+g || 0) / 100; return { k: a.k + (+i.k || 0) * m, p: a.p + (+i.p || 0) * m, c: a.c + (+i.c || 0) * m, f: a.f + (+i.f || 0) * m }; }
+// Each of the 2 main meals gets half of what's left after breakfast and snacks.
+function boxTarget() { const s = D.settings; return { k: Math.max(0, Math.round((s.kcal - (s.prepK ?? 700)) / 2)), p: Math.max(0, Math.round((s.p - (s.prepP ?? 50)) / 2)) }; }
+// Solve grams of the protein and carb source so the box hits the kcal and protein target.
+function fit(r) {
+  const T = boxTarget(), P = ingOf(r.p), C = ingOf(r.c);
+  if (!P || !C) return null;
+  const extra = (r.x || []).filter(([id, g]) => ingOf(id) && +g > 0).map(([id, g]) => [id, +g]);
+  const fx = extra.reduce((a, [id, g]) => addM(a, id, g), zero());
+  const tp = T.p - fx.p, tk = T.k - fx.k;
+  const det = P.p * C.k - C.p * P.k;
+  let x, y; // hundreds of grams
+  if (Math.abs(det) > 1e-6) { x = (tp * C.k - C.p * tk) / det; y = (P.p * tk - P.k * tp) / det; } else { x = P.p ? tp / P.p : 0; y = 0; }
+  if (y < 0) { y = 0; x = P.p ? tp / P.p : 0; }
+  if (x < 0) { x = 0; y = C.k ? tk / C.k : 0; }
+  const g5 = v => Math.max(0, Math.round(v * 20) * 5);
+  const items = [[r.p, g5(x)], [r.c, g5(y)], ...extra];
+  return { items, tot: items.reduce((a, [id, g]) => addM(a, id, g), zero()), T };
+}
+const unitG = id => ingOf(id)?.unit || 'g';
+const fmtQ = (g, u = 'g') => g >= 1000 && u === 'g' ? r1(g / 1000) + ' kg' : g >= 1000 ? r1(g / 1000) + ' l' : Math.round(g) + ' ' + u;
+function packTxt(id, g) { const i = ingOf(id), pk = +i.pack || 0; if (!pk) return fmtQ(g, unitG(id)); const n = Math.max(1, Math.ceil(g / pk - 0.05)); return n + ' × ' + fmtQ(pk, unitG(id)); }
+// Prep weeks start on Monday. At the weekend you're usually prepping for next week.
+const prepWeek = () => addDays(mondayOf(today()), 7 * (F.pw ?? (new Date().getDay() % 6 === 0 ? 1 : 0)));
+const planOf = mon => D.prep[mon] || { id: mon, days: 5, l: '', d: '', got: {} };
+function setPlan(mon, patch) { put('prep', mon, { ...planOf(mon), ...patch, id: mon }); }
+// Boxes grouped by recipe, so the same recipe for lunch and dinner becomes one batch.
+function planBatches(mon) {
+  const pl = planOf(mon), n = pl.days || 5, by = {};
+  for (const [slot, name] of [['l', 'Lunch'], ['d', 'Dinner']]) {
+    const r = recipeOf(pl[slot]); if (!r) continue;
+    const ft = fit(r); if (!ft) continue;
+    if (by[pl[slot]]) { by[pl[slot]].names.push(name); by[pl[slot]].n += n; } else by[pl[slot]] = { id: pl[slot], r, ft, n, names: [name] };
+  }
+  return Object.values(by);
+}
+function shopList(mon) { const t = {}; for (const b of planBatches(mon)) for (const [id, g] of b.ft.items) t[id] = (t[id] || 0) + g * b.n; return t; }
+const boxItem = (r, ft) => ({ n: r.n + ' (prep box)', k: Math.round(ft.tot.k), p: r1(ft.tot.p), c: r1(ft.tot.c), f: r1(ft.tot.f) });
+function weekSeg() {
+  const mon = prepWeek(), off = (mon > mondayOf(today())) ? 1 : 0;
+  return `<div class="seg" role="group" aria-label="Prep week" style="margin-bottom:6px">${[['0', 'This week'], ['1', 'Next week']].map(([v, n]) => `<button type="button" data-pweek="${v}" aria-pressed="${+v === off}">${n}</button>`).join('')}</div>
+  <p class="mut small" style="text-align:center;margin:0 0 12px">${esc(short(mon))} – ${esc(short(addDays(mon, 6)))}</p>`;
+}
+function renderPrep() {
+  const mon = prepWeek(), pl = planOf(mon), T = boxTarget(), s = D.settings, rs = allRecipes();
+  const sorted = Object.entries(rs).sort((a, b) => a[1].n.localeCompare(b[1].n));
+  const opts = v => `<option value="">Not prepped</option>` + sorted.map(([id, r]) => `<option value="${esc(id)}" ${id === v ? 'selected' : ''}>${esc(r.n)}</option>`).join('');
+  const batches = planBatches(mon), boxes = sum(batches.map(b => b.n));
+  const batchCard = b => {
+    const t = b.ft.tot, off = t.p < b.ft.T.p - 5 || Math.abs(t.k - b.ft.T.k) > 60;
+    const big = b.ft.items[0][1] > 350;
+    return `<div class="card"><p class="kicker">${esc(b.names.join(' & '))} · ${b.n} boxes</p><h3>${esc(b.r.n)}</h3>
+      <p class="small" style="margin-top:6px"><strong>${Math.round(t.k)} kcal</strong> · <strong>${Math.round(t.p)} g protein</strong> · ${Math.round(t.c)} g carbs · ${Math.round(t.f)} g fat <span class="mut">per box</span></p>
+      ${off ? `<div class="banner small">This recipe can't quite reach ${b.ft.T.k} kcal and ${b.ft.T.p} g protein per box. Pick another recipe or change its extras.</div>` : ''}
+      ${big ? `<div class="banner small">That's a lot of ${esc(ingOf(b.ft.items[0][0]).n.toLowerCase())} per box. A protein shake at breakfast (and a higher breakfast budget) would shrink it.</div>` : ''}
+      <table class="t"><thead><tr><th>Ingredient</th><th>Per box</th><th>Batch</th></tr></thead><tbody>${b.ft.items.map(([id, g]) => `<tr><td>${esc(ingOf(id).n)}</td><td>${fmtQ(g, unitG(id))}</td><td><strong>${fmtQ(g * b.n, unitG(id))}</strong></td></tr>`).join('')}</tbody></table>
+      <p class="mut small">Weigh the batch amounts before cooking. After cooking, weigh each part (meat, carbs, veg) and split it evenly across ${b.n} boxes. Cooked weights change, but splitting evenly keeps every box on target.</p>
+      <div class="row" style="margin-top:8px">${b.names.map(nm => `<button type="button" class="chip" data-pa="logbox" data-id="${esc(b.id)}" data-meal="${nm === 'Lunch' ? 'l' : 'd'}">Log a box as ${nm.toLowerCase()}</button>`).join('')}</div></div>`;
+  };
+  const mine = Object.values(D.ingr).sort((a, b) => a.n.localeCompare(b.n));
+  return weekSeg() + `<div class="card"><h3>Prep plan</h3>
+    <div class="form-grid">
+      <div><label class="f" for="pl-l">Lunch</label><select id="pl-l" data-plan="l">${opts(pl.l)}</select></div>
+      <div><label class="f" for="pl-d">Dinner</label><select id="pl-d" data-plan="d">${opts(pl.d)}</select></div></div>
+    <p class="kicker" style="margin-top:12px">Days to prep</p>
+    <div class="stepper"><button type="button" data-pa="days" data-v="-1" aria-label="One day fewer">−</button><strong>${pl.days || 5} days</strong><button type="button" data-pa="days" data-v="1" aria-label="One day more">+</button>${boxes ? `<span class="mut small">${boxes} boxes in total</span>` : ''}</div>
+    <p class="mut small" style="margin-top:10px">Each box aims for <strong>${T.k} kcal</strong> and <strong>${T.p} g protein</strong>. That leaves ${s.prepK ?? 700} kcal and ${s.prepP ?? 50} g protein for breakfast and snacks. <button type="button" class="linkbtn" data-pa="reserve">Change</button></p></div>
+    ${batches.length ? batches.map(batchCard).join('') + `<button type="button" class="btn block" data-ftab="shop" style="margin-bottom:12px">See shopping list</button>` : '<div class="card"><p class="empty">Pick a recipe for lunch or dinner above. Lift Log works out the portions and the shopping list.</p></div>'}
+    <div class="card"><h3>Recipes</h3><p class="mut small">Lift Log sets the amount of meat and carbs to hit your targets. Veg, sauces and oil stay fixed.</p>
+      <div class="list">${sorted.map(([id, r]) => `<div class="between"><span>${esc(r.n)}${D.recipes[id] ? ' <span class="mut small">· yours</span>' : ''}<br><span class="mut small">${esc([r.p, r.c, ...(r.x || []).map(x => x[0])].map(i => ingOf(i)?.n).filter(Boolean).join(', '))}</span></span><button type="button" class="chip" data-pa="recipe" data-id="${esc(id)}">Open</button></div>`).join('')}</div>
+      <div class="row" style="margin-top:10px"><button type="button" class="btn ghost sm" data-pa="newrecipe">+ New recipe</button><button type="button" class="btn ghost sm" data-pa="newing">+ New ingredient</button></div></div>
+    ${mine.length ? `<div class="card"><h3>My ingredients</h3><div class="list">${mine.map(i => `<div class="between"><span>${esc(i.n)}<br><span class="mut small">${esc(i.k)} kcal · ${esc(i.p)} g protein per 100 g</span></span><button type="button" class="x" data-pa="deling" data-id="${esc(i.id)}" aria-label="Delete ${esc(i.n)}">×</button></div>`).join('')}</div></div>` : ''}`;
+}
+function renderShop() {
+  const mon = prepWeek(), pl = planOf(mon), t = shopList(mon), got = pl.got || {};
+  const ids = Object.keys(t).filter(id => t[id] > 0 && ingOf(id));
+  if (!ids.length) return weekSeg() + `<div class="card"><p class="empty">No prep planned for this week yet.</p><button type="button" class="btn block" data-ftab="prep">Plan your prep</button></div>`;
+  const groups = {};
+  for (const id of ids) { const i = ingOf(id), sec = i.st ? 'Check you have' : (SECTIONS.includes(i.sec) ? i.sec : 'Other'); (groups[sec] = groups[sec] || []).push(id); }
+  const done = ids.filter(id => got[id]).length, boxes = sum(planBatches(mon).map(b => b.n));
+  return weekSeg() + `<div class="card"><div class="between"><h3>Shopping list</h3><span class="mut small">${done}/${ids.length} ticked</span></div>
+    <p class="mut small">For ${boxes} prep boxes. Pack sizes are typical; buy what's closest.</p>
+    ${SECTIONS.filter(s => groups[s]).map(sec => `<p class="kicker" style="margin-top:14px">${esc(sec)}</p>${groups[sec].sort((a, b) => ingOf(a).n.localeCompare(ingOf(b).n)).map(id => `<button type="button" class="shop ${got[id] ? 'got' : ''}" data-pa="got" data-id="${esc(id)}" aria-pressed="${!!got[id]}"><span class="box" aria-hidden="true"></span><span>${esc(ingOf(id).n)}<br><small>${fmtQ(t[id], unitG(id))} needed</small></span><strong>${esc(packTxt(id, t[id]))}</strong></button>`).join('')}`).join('')}
+    <div class="row" style="margin-top:14px"><button type="button" class="btn sm" data-pa="shareshop">Share or copy list</button>${done ? '<button type="button" class="btn ghost sm" data-pa="clearshop">Clear ticks</button>' : ''}</div></div>`;
+}
+function shopText(mon) {
+  const t = shopList(mon), lines = ['Lift Log shopping list, week of ' + short(mon)];
+  const groups = {};
+  for (const id of Object.keys(t)) { const i = ingOf(id); if (!i || !(t[id] > 0)) continue; const sec = i.st ? 'Check you have' : (SECTIONS.includes(i.sec) ? i.sec : 'Other'); (groups[sec] = groups[sec] || []).push(id); }
+  for (const sec of SECTIONS) if (groups[sec]) { lines.push('', sec); for (const id of groups[sec]) lines.push('- ' + ingOf(id).n + ': ' + packTxt(id, t[id]) + ' (' + fmtQ(t[id], unitG(id)) + ')'); }
+  return lines.join('\n');
+}
+function recipeSheet(id) {
+  const r = recipeOf(id); if (!r) return;
+  const ft = fit(r), mon = prepWeek(), mine = !!D.recipes[id];
+  openSheet(r.n, `${ft ? `<p class="small"><strong>${Math.round(ft.tot.k)} kcal</strong> · <strong>${Math.round(ft.tot.p)} g protein</strong> · ${Math.round(ft.tot.c)} g carbs · ${Math.round(ft.tot.f)} g fat per box</p>
+    <table class="t"><tbody>${ft.items.map(([i, g]) => `<tr><td>${esc(ingOf(i).n)}</td><td>${fmtQ(g, unitG(i))}</td></tr>`).join('')}</tbody></table>` : '<p class="empty">An ingredient in this recipe was deleted.</p>'}
+    <div class="grid2" style="margin-top:12px"><button type="button" class="btn" data-use="l">Use for lunch</button><button type="button" class="btn" data-use="d">Use for dinner</button></div>
+    ${mine ? '<div class="grid2" style="margin-top:8px"><button type="button" class="btn ghost" id="rEdit">Edit</button><button type="button" class="btn ghost" id="rDel">Delete</button></div>' : ''}`,
+    b => {
+      b.addEventListener('click', e => { const u = e.target.closest('[data-use]'); if (u) { setPlan(mon, { [u.dataset.use]: id }); closeSheet(); R.food(); toast('Added to ' + (u.dataset.use === 'l' ? 'lunch' : 'dinner') + ' prep'); } });
+      if (mine) {
+        b.querySelector('#rEdit').addEventListener('click', () => { closeSheet(); recipeForm(id); });
+        b.querySelector('#rDel').addEventListener('click', () => { if (confirm('Delete this recipe?')) { remove('recipes', id); closeSheet(); R.food(); } });
+      }
+    });
+}
+function recipeForm(id) {
+  const r = id ? D.recipes[id] : null, ings = Object.entries(allIng()).sort((a, b) => a[1].n.localeCompare(b[1].n));
+  const opts = (role, v, blankLabel) => (blankLabel ? `<option value="">${blankLabel}</option>` : '') + ings.filter(([, i]) => i.role === role).map(([k, i]) => `<option value="${esc(k)}" ${k === v ? 'selected' : ''}>${esc(i.n)}</option>`).join('');
+  const xs = r ? r.x : [];
+  const rows = Array.from({ length: Math.max(5, xs.length + 1) }, (_, i) => `<div class="form-grid"><div><select data-xi="${i}" aria-label="Extra ingredient ${i + 1}">${opts('x', xs[i]?.[0] || '', 'No extra')}</select></div><div><input type="number" inputmode="decimal" min="0" data-xg="${i}" value="${xs[i]?.[1] ?? ''}" placeholder="grams per box" aria-label="Grams per box, extra ${i + 1}"></div></div>`).join('<div style="height:6px"></div>');
+  openSheet(id ? 'Edit recipe' : 'New recipe', `<label class="f" for="rn">Name</label><input type="text" id="rn" value="${esc(r?.n || '')}" placeholder="e.g. Chicken fajita bowl">
+    <div class="form-grid"><div><label class="f" for="rp">Protein source</label><select id="rp">${opts('p', r?.p)}</select></div><div><label class="f" for="rc">Carb source</label><select id="rc">${opts('c', r?.c)}</select></div></div>
+    <p class="mut small">Lift Log sets these two amounts to hit your targets.</p>
+    <p class="kicker" style="margin-top:12px">Veg, sauces and extras (fixed per box)</p>${rows}
+    <button type="button" class="btn block" id="rSave" style="margin-top:14px">Save recipe</button>`,
+    b => b.querySelector('#rSave').addEventListener('click', () => {
+      const n = $('#rn').value.trim(); if (!n) { toast('Give the recipe a name'); return; }
+      const x = $$('[data-xi]').map(s => [s.value, num($('[data-xg="' + s.dataset.xi + '"]').value)]).filter(([k, g]) => k && g > 0);
+      const rid = id || 'r' + uid();
+      put('recipes', rid, { id: rid, n, p: $('#rp').value, c: $('#rc').value, x });
+      closeSheet(); R.food(); toast('Recipe saved');
+    }));
+}
+function ingForm() {
+  openSheet('New ingredient', `<p class="mut small">Copy the values per 100 g from the pack. For meat use raw values, for rice and pasta use dry values.</p>
+    <label class="f" for="in">Name</label><input type="text" id="in" placeholder="e.g. Prawns (raw)">
+    <label class="f" for="irole">Used as</label><select id="irole">${ROLES.map(([k, n]) => `<option value="${k}">${esc(n)}</option>`).join('')}</select>
+    <label class="f" for="isec">Shop section</label><select id="isec">${SECTIONS.filter(s => s !== 'Check you have').map(s => `<option>${esc(s)}</option>`).join('')}</select>
+    <div class="form-grid">
+      <div><label class="f" for="ik">Calories per 100 g</label><input type="number" id="ik" inputmode="decimal" min="0"></div>
+      <div><label class="f" for="ip">Protein per 100 g</label><input type="number" id="ip" inputmode="decimal" min="0"></div>
+      <div><label class="f" for="ic">Carbs per 100 g</label><input type="number" id="ic" inputmode="decimal" min="0"></div>
+      <div><label class="f" for="if">Fat per 100 g</label><input type="number" id="if" inputmode="decimal" min="0"></div>
+      <div><label class="f" for="ipk">Pack size (g)</label><input type="number" id="ipk" inputmode="numeric" min="0" placeholder="e.g. 400"></div></div>
+    <button type="button" class="btn block" id="iSave" style="margin-top:14px">Save ingredient</button>`,
+    b => b.querySelector('#iSave').addEventListener('click', () => {
+      const n = $('#in').value.trim(), k = num($('#ik').value);
+      if (!n || k == null) { toast('Add a name and calories'); return; }
+      const id = 'i' + uid();
+      put('ingr', id, { id, n, role: $('#irole').value, sec: $('#isec').value, k, p: num($('#ip').value) || 0, c: num($('#ic').value) || 0, f: num($('#if').value) || 0, pack: num($('#ipk').value) || 0 });
+      closeSheet(); R.food(); toast('Ingredient saved');
+    }));
+}
+function reserveSheet() {
+  const s = D.settings;
+  openSheet('Breakfast & snacks', `<p class="mut small">Roughly what you eat outside your prep boxes each day. The rest of your targets is split across lunch and dinner.</p>
+    <div class="form-grid"><div><label class="f" for="rk">Calories</label><input type="number" id="rk" inputmode="numeric" min="0" value="${s.prepK ?? 700}"></div>
+    <div><label class="f" for="rpp">Protein (g)</label><input type="number" id="rpp" inputmode="numeric" min="0" value="${s.prepP ?? 50}"></div></div>
+    <p class="mut small">For example: skyr with oats and a banana (about 400 kcal, 32 g protein) plus a whey shake and an apple (about 200 kcal, 24 g protein).</p>
+    <button type="button" class="btn block" id="rsSave" style="margin-top:10px">Save</button>`,
+    b => b.querySelector('#rsSave').addEventListener('click', () => { const k = num($('#rk').value), p = num($('#rpp').value); setSettings({ prepK: Math.max(0, Math.round(k ?? 700)), prepP: Math.max(0, Math.round(p ?? 50)) }); closeSheet(); R.food(); toast('Saved'); }));
+}
+$('#v-food').addEventListener('click', async e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.ftab) { F.tab = b.dataset.ftab; R.food(); window.scrollTo(0, 0); return; }
+  if (b.dataset.pweek) { F.pw = +b.dataset.pweek; R.food(); return; }
+  const a = b.dataset.pa; if (!a) return;
+  const mon = prepWeek(), pl = planOf(mon);
+  if (a === 'days') { setPlan(mon, { days: Math.min(7, Math.max(1, (pl.days || 5) + +b.dataset.v)) }); R.food(); return; }
+  if (a === 'reserve') return reserveSheet();
+  if (a === 'recipe') return recipeSheet(b.dataset.id);
+  if (a === 'newrecipe') return recipeForm(null);
+  if (a === 'newing') return ingForm();
+  if (a === 'deling') { if (confirm('Delete this ingredient? Recipes that use it will skip it.')) { remove('ingr', b.dataset.id); R.food(); } return; }
+  if (a === 'got') { setPlan(mon, { got: { ...(pl.got || {}), [b.dataset.id]: !(pl.got || {})[b.dataset.id] } }); R.food(); return; }
+  if (a === 'clearshop') { setPlan(mon, { got: {} }); R.food(); return; }
+  if (a === 'logbox') {
+    const r = recipeOf(b.dataset.id), ft = r && fit(r); if (!ft) return;
+    const d = today(), cur = D.food[d] || { items: [] };
+    setDay(d, { items: [...(cur.items || []), { id: uid(), m: b.dataset.meal, ...boxItem(r, ft), q: 1 }] });
+    toast('Logged a ' + r.n + ' box'); return;
+  }
+  if (a === 'shareshop') {
+    const txt = shopText(mon);
+    try { if (navigator.share) { await navigator.share({ title: 'Shopping list', text: txt }); return; } } catch (err) { if (err && err.name === 'AbortError') return; }
+    try { await navigator.clipboard.writeText(txt); toast('Shopping list copied'); } catch (err) { openSheet('Shopping list', `<textarea readonly style="min-height:300px">${esc(txt)}</textarea>`); }
+  }
+});
+$('#v-food').addEventListener('change', e => { const s = e.target.closest('[data-plan]'); if (!s) return; setPlan(prepWeek(), { [s.dataset.plan]: s.value }); R.food(); });
 
 /* ================= progress ================= */
 const P = { tab: 'body', ex: null };
