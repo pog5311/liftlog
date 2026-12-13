@@ -1029,5 +1029,13 @@ setSync(ghCfg() ? 'pending' : 'local');
 route();
 if (A) keepAwake(true);
 if (ghCfg()) sync();
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  // When a new version takes over, reload once so it shows straight away. Unsaved workout input is already in localStorage.
+  const hadController = !!navigator.serviceWorker.controller; let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController && !reloading) { reloading = true; LS.set('updated', 1); location.reload(); } });
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+  }).catch(() => {});
+}
+if (LS.get('updated', 0)) { LS.del('updated'); setTimeout(() => toast('Lift Log updated'), 400); }
 }
