@@ -111,9 +111,9 @@ const b64e = s => btoa(unescape(encodeURIComponent(s)));
 const b64d = s => decodeURIComponent(escape(atob(String(s).replace(/\s/g, ''))));
 const sync$ = { status:'local', msg:'', at:LS.get('syncedAt', null), busy:false, again:false, timer:null };
 function ghUrl(c) { return 'https://api.github.com/repos/' + encodeURIComponent(c.owner) + '/' + encodeURIComponent(c.repo) + '/contents/' + c.path.split('/').map(encodeURIComponent).join('/'); }
-function ghFetch(c, method, body) {
+function ghFetch(c, method, body, accept = 'application/vnd.github+json') {
   const url = ghUrl(c) + (method === 'GET' ? '?ref=' + encodeURIComponent(c.branch) : '');
-  const h = { Authorization: 'Bearer ' + c.token, Accept: 'application/vnd.github+json' };
+  const h = { Authorization: 'Bearer ' + c.token, Accept: accept };
   if (body) h['Content-Type'] = 'application/json';
   return fetch(url, { method, headers: h, cache: 'no-store', body: body ? JSON.stringify(body) : undefined });
 }
@@ -140,13 +140,20 @@ async function sync() {
       if (g.status === 200) {
         const j = await g.json();
         sha = j.sha;
-        if (j.content === '' && j.size > 0) throw new Error('Your data file is over 1 MB. Ask for a split-file version.');
-        try { remote = normalize(JSON.parse(b64d(j.content || '') || '{}')); } catch (e) { throw new Error('The data file in your repo isn’t valid JSON. Fix or delete it on GitHub.'); }
+        let text;
+        if (j.content || !j.size) text = b64d(j.content || '');
+        else {
+          // Files over 1 MB come back without content: fetch the raw file instead (works up to 100 MB).
+          const r = await ghFetch(c, 'GET', null, 'application/vnd.github.raw+json');
+          if (!r.ok) throw new Error(ghError(r.status));
+          text = await r.text();
+        }
+        try { remote = normalize(JSON.parse(text || '{}')); } catch (e) { throw new Error('The data file in your repo isn’t valid JSON. Fix or delete it on GitHub.'); }
         remoteCanon = canon(remote);
       } else if (g.status !== 404) throw new Error(ghError(g.status));
       D = merge(D, remote); saveLocal();
       if (remoteCanon !== null && canon(D) === remoteCanon) { ok = true; break; }
-      const body = { message: 'Lift Log update ' + new Date().toISOString().slice(0, 16).replace('T', ' '), content: b64e(JSON.stringify(D, null, 1)), branch: c.branch };
+      const body = { message: 'Lift Log update ' + new Date().toISOString().slice(0, 16).replace('T', ' '), content: b64e(JSON.stringify(D)), branch: c.branch };
       if (sha) body.sha = sha;
       const p = await ghFetch(c, 'PUT', body);
       if (p.ok) { ok = true; break; }
@@ -358,8 +365,38 @@ function viewSession(id) {
   openSheet(nice(s.date) + ' · Workout ' + s.w, `<p class="mut small">${doneSets(s)} sets · ${Math.round(sessionVolume(s)).toLocaleString('en-GB')} kg volume${s.end ? ' · ' + hhmm(s.end - s.start) : ''}</p>
     <table class="t"><tbody>${(s.ex || []).map(e => `<tr><td>${esc(EX[e.id]?.n || e.id)}</td><td>${e.sets.map(x => (EX[e.id]?.wt && x.kg != null ? x.kg + '×' : (x.kg ? '+' + x.kg + 'kg ' : '')) + (x.reps ?? '–')).join(', ')}</td></tr>`).join('')}</tbody></table>
     ${s.notes ? `<p><strong>Notes:</strong> ${esc(s.notes)}</p>` : ''}
-    <button type="button" class="btn ghost block" id="delSess" style="margin-top:12px">Delete this workout</button>`,
-    b => b.querySelector('#delSess').addEventListener('click', () => { if (confirm('Delete this workout? This can’t be undone.')) { remove('sessions', id); closeSheet(); renderAll(); toast('Workout deleted'); } }));
+    <button type="button" class="btn block" id="editSess" style="margin-top:12px">Edit sets</button>
+    <button type="button" class="btn ghost block" id="delSess" style="margin-top:8px">Delete this workout</button>`,
+    b => {
+      b.querySelector('#editSess').addEventListener('click', () => { closeSheet(); editSession(id); });
+      b.querySelector('#delSess').addEventListener('click', () => { if (confirm('Delete this workout? This can’t be undone.')) { remove('sessions', id); closeSheet(); renderAll(); toast('Workout deleted'); } });
+    });
+}
+function editSession(id) {
+  const s = D.sessions[id]; if (!s) return;
+  const ex = (s.ex || []).map(e => ({ ...e, sets: e.sets.map(x => ({ ...x })) }));
+  const html = ex.map((e, i) => {
+    const def = EX[e.id], wt = def?.wt, u = unitOf(e.id), name = def?.n || e.id;
+    return `<div class="es"><p class="kicker" style="margin-top:14px">${esc(name)}</p>
+    <div class="set-head"><span>Set</span><span>${wt ? 'kg' : '+kg'}</span><span>${esc(u)}</span><span>Remove</span></div>
+    <div class="sets">${e.sets.map((x, j) => `<div class="set" data-ex="${i}" data-set="${j}"><span class="n">${j + 1}</span>
+      <input type="number" inputmode="decimal" step="0.5" min="0" data-k="kg" value="${x.kg ?? ''}" placeholder="${wt ? 'kg' : '+kg'}" aria-label="${esc(name)} set ${j + 1} weight">
+      <input type="number" inputmode="numeric" min="0" data-k="reps" value="${x.reps ?? ''}" aria-label="${esc(name)} set ${j + 1} ${esc(u)}">
+      <button type="button" class="tick" data-rm aria-label="Remove ${esc(name)} set ${j + 1}">×</button></div>`).join('')}</div></div>`;
+  }).join('');
+  openSheet('Edit ' + nice(s.date), `<p class="mut small">Fix a mistyped weight or rep count. Changes update your PRs and next suggestions.</p>${html}
+    <label class="f" for="esNotes">Notes</label><textarea id="esNotes">${esc(s.notes || '')}</textarea>
+    <button type="button" class="btn block" id="esSave" style="margin-top:12px">Save changes</button>
+    <button type="button" class="btn ghost block" data-close style="margin-top:8px">Cancel</button>`,
+    b => {
+      b.addEventListener('input', e => { const row = e.target.closest('.set'); if (!row) return; ex[+row.dataset.ex].sets[+row.dataset.set][e.target.dataset.k] = num(e.target.value); });
+      b.addEventListener('click', e => { const t = e.target.closest('[data-rm]'); if (!t) return; const row = t.closest('.set'); ex[+row.dataset.ex].sets[+row.dataset.set].gone = true; row.hidden = true; const box = row.closest('.es'); if (![...box.querySelectorAll('.set')].some(r => !r.hidden)) box.hidden = true; });
+      b.querySelector('#esSave').addEventListener('click', () => {
+        const out = ex.map(e => ({ ...e, sets: e.sets.filter(x => !x.gone && x.reps != null).map(({ gone, ...x }) => ({ ...x, done: true })) })).filter(e => e.sets.length);
+        if (!out.length) { toast('Keep at least one set, or delete the workout instead'); return; }
+        put('sessions', id, { ...s, ex: out, notes: $('#esNotes').value.trim() }); closeSheet(); renderAll(); toast('Workout updated');
+      });
+    });
 }
 function runSheet() {
   openSheet('Log a run', `<div class="form-grid">

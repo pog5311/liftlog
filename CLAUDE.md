@@ -14,6 +14,8 @@ A personal gym, food and body tracker for one user (Alex: 30, male, about 183 cm
 - Everything lives in one object `D = { v, sessions, food, weight, runs, foods, settings, del }`, kept in localStorage (`liftlog_data`).
 - Sync: `data.json` in a separate **private** repo via the GitHub Contents API (GET plus PUT with `sha`), using a fine-grained token stored only in localStorage (`liftlog_gh`). Never commit a token, never log it, never put it in `data.json`.
 - Merge: every record has `u` (updated-at timestamp); the newer record wins per key. Deletions become tombstones in `del['col/id']`, purged after 120 days. On a 409/422 conflict the app retries up to 3 times.
+- `data.json` is written as compact JSON. Files over 1 MB come back from the Contents API without content, so `sync` then fetches the raw file (`application/vnd.github.raw+json`, works up to 100 MB) and keeps the `sha` from the first GET.
+- `sw.js` is cache-first with a background refresh, so the app opens instantly on weak signal. Releases still reach phones because a new `VERSION` installs a fresh cache.
 - Keys: `sessions[date-startBase36]`, `food[YYYY-MM-DD]` = `{items:[{id,m,n,k,p,c,f,q}], water}`, `weight[YYYY-MM-DD]` = `{kg, waist?}`, `runs[id]`, `foods[id]` (saved custom foods), `settings` (kcal, p, c, f, water, days, rest).
 - Keep existing keys and shapes backward compatible: real data already exists.
 
